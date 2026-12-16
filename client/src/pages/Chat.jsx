@@ -582,8 +582,8 @@ const Chat = () => {
                                                 </div>
                                             )}
                                             
-                                            <div className="max-w-[86%] sm:max-w-[76%] flex flex-col">
-                                                <div className={`rounded-xl border px-4 py-3 shadow-sm ${message.role === 'user' ? 'border-primary/30 bg-primary text-white self-end' : 'border-border bg-surface-light text-text self-start'}`}>
+                                            <div className="max-w-[86%] sm:max-w-[76%] min-w-0 flex flex-col">
+                                                <div className={`rounded-xl border px-4 py-3 shadow-sm max-w-full min-w-0 break-words [overflow-wrap:anywhere] ${message.role === 'user' ? 'border-primary/30 bg-primary text-white self-end' : 'border-border bg-surface-light text-text self-start'}`}>
                                                     {message.role === 'user' ? (
                                                         editingIndex === index ? (
                                                             <div className="space-y-2.5 min-w-[260px] sm:min-w-[340px]">
@@ -611,12 +611,12 @@ const Chat = () => {
                                                                 </div>
                                                             </div>
                                                         ) : (
-                                                            <p className="whitespace-pre-wrap text-sm leading-6 font-normal">
+                                                            <div className="whitespace-pre-wrap text-sm leading-6 font-normal min-w-0 break-words [overflow-wrap:anywhere]">
                                                                 {renderFormattedChatMessage(message.content, true)}
-                                                            </p>
+                                                            </div>
                                                         )
                                                     ) : (
-                                                        <div className="text-sm leading-6 font-normal">
+                                                        <div className="text-sm leading-6 font-normal min-w-0 break-words">
                                                             {renderFormattedChatMessage(message.content, false, handleOpenSimulator)}
                                                         </div>
                                                     )}

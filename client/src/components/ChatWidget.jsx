@@ -25,6 +25,7 @@ const ChatWidget = () => {
     
     const [attachedFile, setAttachedFile] = useState(null);
     const [extractedText, setExtractedText] = useState(null);
+    const [pendingContext, setPendingContext] = useState(null);
 
     // Autocomplete states for @ product tags and / slash commands
     const [popoverOpen, setPopoverOpen] = useState(false);
@@ -155,12 +156,10 @@ const ChatWidget = () => {
         const handleExplainWithAI = (e) => {
             const { title, prompt: customPrompt, contextData, autoSubmit } = e.detail || {};
             setIsOpen(true);
-            const prompt = customPrompt 
-                ? (contextData && Object.keys(contextData).length > 0 
-                    ? `${customPrompt}\nContext: ${JSON.stringify(contextData)}` 
-                    : customPrompt)
-                : `/explain-simply explain ${title || 'item'}: ${JSON.stringify(contextData || {})}`;
+            const hasContext = contextData && Object.keys(contextData).length > 0;
+            const prompt = customPrompt || `/explain-simply explain ${title || 'item'}`;
             setInput(prompt);
+            setPendingContext(hasContext ? JSON.stringify(contextData) : null);
             if (autoSubmit) {
                 setTimeout(() => {
                     const sendBtn = document.getElementById('chat-widget-submit-btn');
@@ -188,6 +187,7 @@ const ChatWidget = () => {
         setMessages([]);
         setAttachedFile(null);
         setExtractedText(null);
+        setPendingContext(null);
         setInput('');
         if (isOpen && user?._id) {
             loadChats();
@@ -237,6 +237,7 @@ const ChatWidget = () => {
             setMessages([{ role: 'model', content: "Hi! I'm PricePilot AI. How can I help you optimize your pricing and inventory today?" }]);
             setAttachedFile(null);
             setExtractedText(null);
+            setPendingContext(null);
         } catch (error) {
             console.error("Failed to create chat", error);
         }
@@ -324,10 +325,18 @@ const ChatWidget = () => {
             }
 
             const payload = { message: userMsg };
+            const contextParts = [];
             if (extractedText) {
-                payload.contextText = extractedText;
+                contextParts.push(extractedText);
                 setAttachedFile(null);
                 setExtractedText(null);
+            }
+            if (pendingContext) {
+                contextParts.push(`Page context data: ${pendingContext}`);
+                setPendingContext(null);
+            }
+            if (contextParts.length > 0) {
+                payload.contextText = contextParts.join('\n\n');
             }
 
             const { data } = await sendChatMessage(chatId, payload);
@@ -418,7 +427,7 @@ const ChatWidget = () => {
                     </div>
 
                     {/* Messages Body */}
-                    <div className="flex-1 overflow-y-auto p-4 space-y-4 custom-scrollbar">
+                    <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 space-y-4 custom-scrollbar">
                         {messages.length === 0 && (
                             <div className="h-full flex flex-col items-center justify-center text-center p-6 text-text-muted space-y-3">
                                 <div className="w-16 h-16 rounded-full bg-surface-lighter flex items-center justify-center border border-border">
@@ -430,8 +439,8 @@ const ChatWidget = () => {
                         )}
                         {messages.map((msg, idx) => (
                             <div key={idx} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'} group animate-in fade-in slide-in-from-bottom-2 duration-300`}>
-                                <div className="max-w-[85%] flex flex-col">
-                                    <div className={`px-4 py-3 shadow-xs relative ${
+                                <div className="max-w-[85%] min-w-0 flex flex-col">
+                                    <div className={`px-4 py-3 shadow-xs relative max-w-full min-w-0 break-words [overflow-wrap:anywhere] ${
                                         msg.role === 'user' 
                                         ? 'bg-primary text-white rounded-2xl rounded-tr-xs border border-primary/40 self-end' 
                                         : 'bg-surface-light border border-border text-text rounded-2xl rounded-tl-xs self-start'
@@ -463,12 +472,12 @@ const ChatWidget = () => {
                                                     </div>
                                                 </div>
                                             ) : (
-                                                <div className="text-[13px] whitespace-pre-wrap leading-relaxed font-normal">
+                                                <div className="text-[13px] whitespace-pre-wrap leading-relaxed font-normal min-w-0 break-words [overflow-wrap:anywhere]">
                                                     {renderFormattedChatMessage(msg.content, true)}
                                                 </div>
                                             )
                                         ) : (
-                                            <div className="text-[13px] leading-relaxed font-normal">
+                                            <div className="text-[13px] leading-relaxed font-normal min-w-0 break-words">
                                                 {renderFormattedChatMessage(msg.content, false, (payload) => {
                                                     try {
                                                         sessionStorage.setItem('pending_what_if_payload', JSON.stringify(payload));
@@ -566,16 +575,27 @@ const ChatWidget = () => {
                         <div ref={messagesEndRef} />
                     </div>
 
-                    {/* Attachment Indicator */}
-                    {attachedFile && (
-                        <div className="px-4 pb-2">
-                            <div className="inline-flex items-center gap-2 bg-primary/10 border border-primary/20 text-primary-light text-xs px-3 py-1.5 rounded-full">
-                                <HiOutlineDocumentText className="w-4 h-4" />
-                                <span className="truncate max-w-[200px]">{attachedFile.name}</span>
-                                <button onClick={() => {setAttachedFile(null); setExtractedText(null);}} className="hover:text-text ml-1">
-                                    <HiOutlineX className="w-3 h-3" />
-                                </button>
-                            </div>
+                    {/* Attachment / Context Indicators */}
+                    {(attachedFile || pendingContext) && (
+                        <div className="px-4 pb-2 flex flex-wrap gap-2">
+                            {attachedFile && (
+                                <div className="inline-flex items-center gap-2 bg-primary/10 border border-primary/20 text-primary-light text-xs px-3 py-1.5 rounded-full">
+                                    <HiOutlineDocumentText className="w-4 h-4" />
+                                    <span className="truncate max-w-[200px]">{attachedFile.name}</span>
+                                    <button type="button" onClick={() => {setAttachedFile(null); setExtractedText(null);}} className="hover:text-text ml-1 cursor-pointer">
+                                        <HiOutlineX className="w-3 h-3" />
+                                    </button>
+                                </div>
+                            )}
+                            {pendingContext && (
+                                <div className="inline-flex items-center gap-1.5 bg-primary/10 border border-primary/20 text-primary text-xs px-3 py-1.5 rounded-full">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-primary" />
+                                    <span>Page context attached</span>
+                                    <button type="button" onClick={() => setPendingContext(null)} className="hover:text-text ml-1 cursor-pointer" title="Remove context">
+                                        <HiOutlineX className="w-3 h-3" />
+                                    </button>
+                                </div>
+                            )}
                         </div>
                     )}
 

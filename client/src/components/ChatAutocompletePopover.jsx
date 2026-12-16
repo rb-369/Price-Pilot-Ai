@@ -302,11 +302,13 @@ function parseInlineMarkdownTokens(text, isUser = false) {
 
     // Regex to split on:
     // 1. Markdown link: [Label](url)
-    // 2. Bold text: **bold**
-    // 3. Inline code: `code`
-    // 4. @Product mentions: @"Product Name" or @ProductName
-    // 5. Standalone /slash-command (strictly preceded by start or space, followed by space or punctuation)
-    const tokenRegex = /(\[[^\]]+\]\([^)]+\)|\*\*[^*]+\*\*|`[^`]+`|@"[^"]+"|@[a-zA-Z0-9_\-]+|(?<=^|\s)\/(?:explain-simply|what-if|analyze-competitors|demand-signals|inventory-forecast|pricing-recommendation|ab-tests|channel-sync|goal|grill-me|[a-zA-Z0-9_-]+)(?=\s|[.,;:!?]|$))/g;
+    // 2. Bold-italic: ***text***
+    // 3. Bold text: **bold**
+    // 4. Italic text: *italic*
+    // 5. Inline code: `code`
+    // 6. @Product mentions: @"Product Name" or @ProductName
+    // 7. Standalone /slash-command (strictly preceded by start or space, followed by space or punctuation)
+    const tokenRegex = /(\[[^\]]+\]\([^)]+\)|\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|\*[^\s*](?:[^*]*[^\s*])?\*|`[^`]+`|@"[^"]+"|@[a-zA-Z0-9_\-]+|(?<=^|\s)\/(?:explain-simply|what-if|analyze-competitors|demand-signals|inventory-forecast|pricing-recommendation|ab-tests|channel-sync|goal|grill-me|[a-zA-Z0-9_-]+)(?=\s|[.,;:!?]|$))/g;
 
     const parts = text.split(tokenRegex);
 
@@ -323,7 +325,9 @@ function parseInlineMarkdownTokens(text, isUser = false) {
                     <Link
                         key={index}
                         to={cleanUrl}
-                        className="inline-flex items-center gap-0.5 text-primary hover:text-primary-dark underline font-semibold transition-colors cursor-pointer"
+                        className={`inline-flex items-center gap-0.5 underline font-semibold transition-colors cursor-pointer ${
+                            isUser ? 'text-white hover:text-white/80' : 'text-primary hover:text-primary-dark'
+                        }`}
                     >
                         {linkText}
                     </Link>
@@ -335,24 +339,53 @@ function parseInlineMarkdownTokens(text, isUser = false) {
                     href={cleanUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-0.5 text-primary hover:text-primary-dark underline font-semibold transition-colors cursor-pointer"
+                    className={`inline-flex items-center gap-0.5 underline font-semibold transition-colors cursor-pointer ${
+                        isUser ? 'text-white hover:text-white/80' : 'text-primary hover:text-primary-dark'
+                    }`}
                 >
                     {linkText}
                 </a>
             );
         }
 
-        // 2. Bold: **text**
-        if (part.startsWith('**') && part.endsWith('**') && part.length >= 4) {
-            const boldContent = part.slice(2, -2);
-            return <strong key={index} className="font-bold text-text">{boldContent}</strong>;
+        // 2. Bold-italic: ***text***
+        if (part.startsWith('***') && part.endsWith('***') && part.length >= 6) {
+            const inner = part.slice(3, -3);
+            return (
+                <strong key={index} className={`font-bold italic ${isUser ? 'text-white' : 'text-text'}`}>
+                    {inner}
+                </strong>
+            );
         }
 
-        // 3. Inline code: `code`
+        // 3. Bold: **text**
+        if (part.startsWith('**') && part.endsWith('**') && part.length >= 4) {
+            const boldContent = part.slice(2, -2);
+            return (
+                <strong key={index} className={`font-bold ${isUser ? 'text-white' : 'text-text'}`}>
+                    {boldContent}
+                </strong>
+            );
+        }
+
+        // 4. Italic: *text*
+        if (part.startsWith('*') && part.endsWith('*') && part.length >= 2) {
+            const italicContent = part.slice(1, -1);
+            return <em key={index} className="italic">{italicContent}</em>;
+        }
+
+        // 5. Inline code: `code`
         if (part.startsWith('`') && part.endsWith('`') && part.length >= 2) {
             const codeContent = part.slice(1, -1);
             return (
-                <code key={index} className="px-1.5 py-0.5 rounded bg-surface-lighter/60 border border-border/80 font-mono text-[11px] text-accent">
+                <code
+                    key={index}
+                    className={
+                        isUser
+                            ? 'px-1.5 py-0.5 rounded bg-black/20 border border-white/20 font-mono text-[11px] text-white'
+                            : 'px-1.5 py-0.5 rounded bg-surface-lighter/60 border border-border/80 font-mono text-[11px] text-accent'
+                    }
+                >
                     {codeContent}
                 </code>
             );
@@ -447,9 +480,98 @@ export function renderFormattedChatMessage(text, isUser = false, onOpenSimulator
         }
     }
 
+    let hasAttachedContext = false;
+    if (isUser) {
+        const ctxMatch = mainContent.match(/\nContext:\s*\{[\s\S]*\}$/);
+        if (ctxMatch) {
+            mainContent = mainContent.slice(0, ctxMatch.index).trim();
+            hasAttachedContext = true;
+        }
+    }
+
     const lines = mainContent.split('\n');
     const blocks = [];
     let currentList = [];
+    let currentTableRows = [];
+    let inCodeBlock = false;
+    let codeBlockLines = [];
+
+    const parseTableCells = (rowLine) => {
+        let s = rowLine.trim();
+        if (s.startsWith('|')) s = s.slice(1);
+        if (s.endsWith('|')) s = s.slice(0, -1);
+        return s.split('|').map(cell => cell.trim());
+    };
+
+    const isTableSeparator = (rowLine) => {
+        const s = rowLine.trim();
+        return /^\|?(\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?$/.test(s) || /^\|?\s*:?-{3,}:?\s*\|?$/.test(s);
+    };
+
+    const getAlignClass = (sepCell) => {
+        const t = sepCell.trim();
+        if (t.startsWith(':') && t.endsWith(':')) return 'text-center';
+        if (t.endsWith(':')) return 'text-right';
+        return 'text-left';
+    };
+
+    const flushTable = (key) => {
+        if (currentTableRows.length === 0) return;
+
+        // If only 1 row and no separator, render as normal paragraph
+        if (currentTableRows.length === 1) {
+            blocks.push(
+                <p key={`p-tbl-${key}`} className="my-1 leading-relaxed break-words">
+                    {parseInlineMarkdownTokens(currentTableRows[0], isUser)}
+                </p>
+            );
+            currentTableRows = [];
+            return;
+        }
+
+        const hasSeparator = currentTableRows.length >= 2 && isTableSeparator(currentTableRows[1]);
+        const headerCells = hasSeparator ? parseTableCells(currentTableRows[0]) : null;
+        const alignments = hasSeparator ? parseTableCells(currentTableRows[1]).map(getAlignClass) : [];
+        const bodyRows = (hasSeparator ? currentTableRows.slice(2) : currentTableRows)
+            .filter(r => !isTableSeparator(r))
+            .map(parseTableCells);
+
+        blocks.push(
+            <div key={`tbl-${key}`} className="my-2.5 w-full max-w-full overflow-x-auto rounded-xl border border-border bg-surface/60">
+                <table className="w-full border-collapse text-xs text-text">
+                    {headerCells && (
+                        <thead className="bg-surface-lighter/80 border-b border-border">
+                            <tr>
+                                {headerCells.map((cell, cIdx) => (
+                                    <th
+                                        key={cIdx}
+                                        className={`px-3 py-2 font-bold text-[11px] uppercase tracking-wider text-text-muted whitespace-nowrap ${alignments[cIdx] || 'text-left'}`}
+                                    >
+                                        {parseInlineMarkdownTokens(cell, isUser)}
+                                    </th>
+                                ))}
+                            </tr>
+                        </thead>
+                    )}
+                    <tbody className="divide-y divide-border/60">
+                        {bodyRows.map((cells, rIdx) => (
+                            <tr key={rIdx} className="hover:bg-surface-lighter/40 transition-colors">
+                                {cells.map((cell, cIdx) => (
+                                    <td
+                                        key={cIdx}
+                                        className={`px-3 py-2 align-top ${alignments[cIdx] || 'text-left'}`}
+                                    >
+                                        {parseInlineMarkdownTokens(cell, isUser)}
+                                    </td>
+                                ))}
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+        );
+        currentTableRows = [];
+    };
 
     const flushList = (key) => {
         if (currentList.length > 0) {
@@ -462,7 +584,7 @@ export function renderFormattedChatMessage(text, isUser = false, onOpenSimulator
                                 <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-primary/20 text-primary-light font-bold text-[11px] select-none shrink-0 mt-0.5 border border-primary/30">
                                     {item.num || idx + 1}
                                 </span>
-                                <span className="flex-1 min-w-0">{item.text}</span>
+                                <span className="flex-1 min-w-0 break-words">{item.text}</span>
                             </li>
                         ))}
                     </ol>
@@ -479,7 +601,7 @@ export function renderFormattedChatMessage(text, isUser = false, onOpenSimulator
                                 ) : (
                                     <span className="text-primary-light font-bold select-none shrink-0 mt-0.5">•</span>
                                 )}
-                                <span className="flex-1 min-w-0">{item.text}</span>
+                                <span className="flex-1 min-w-0 break-words">{item.text}</span>
                             </li>
                         ))}
                     </ul>
@@ -492,12 +614,49 @@ export function renderFormattedChatMessage(text, isUser = false, onOpenSimulator
     lines.forEach((line, lineIdx) => {
         const trimmed = line.trim();
 
+        // Fenced code blocks ```
+        if (trimmed.startsWith('```')) {
+            flushList(lineIdx);
+            flushTable(lineIdx);
+            if (inCodeBlock) {
+                blocks.push(
+                    <pre key={`code-${lineIdx}`} className="my-2 p-3 rounded-xl bg-surface border border-border overflow-x-auto text-[11px] font-mono text-text leading-relaxed">
+                        <code>{codeBlockLines.join('\n')}</code>
+                    </pre>
+                );
+                codeBlockLines = [];
+                inCodeBlock = false;
+            } else {
+                inCodeBlock = true;
+            }
+            return;
+        }
+        if (inCodeBlock) {
+            codeBlockLines.push(line);
+            return;
+        }
+
+        // Markdown table row (starts with | and has another |)
+        if (trimmed.startsWith('|') && trimmed.indexOf('|', 1) !== -1) {
+            flushList(lineIdx);
+            currentTableRows.push(trimmed);
+            return;
+        }
+        flushTable(lineIdx);
+
         // Ignore empty lines or stray single punctuation marks like '.' or '•' on their own line
         if (!trimmed || trimmed === '.' || trimmed === '•' || trimmed === '-' || trimmed === '*') {
             flushList(lineIdx);
             if (!trimmed) {
                 blocks.push(<div key={`space-${lineIdx}`} className="h-1.5" />);
             }
+            return;
+        }
+
+        // Horizontal rule (---, ***, ___)
+        if (/^([-*_])\1{2,}$/.test(trimmed)) {
+            flushList(lineIdx);
+            blocks.push(<hr key={`hr-${lineIdx}`} className="my-3 border-t border-border" />);
             return;
         }
 
@@ -518,49 +677,75 @@ export function renderFormattedChatMessage(text, isUser = false, onOpenSimulator
         // Flush any active list when hitting non-list line
         flushList(lineIdx);
 
-        // Heading 3
-        if (trimmed.startsWith('### ')) {
-            blocks.push(
-                <h4 key={`h3-${lineIdx}`} className="mt-3 mb-1 text-sm font-bold text-text flex items-center gap-1.5">
-                    {parseInlineMarkdownTokens(trimmed.slice(4), isUser)}
-                </h4>
-            );
+        // Headings (# through ######)
+        const headingMatch = trimmed.match(/^(#{1,6})\s+(.*)$/);
+        if (headingMatch) {
+            const level = headingMatch[1].length;
+            const headingContent = parseInlineMarkdownTokens(headingMatch[2], isUser);
+            if (level === 1) {
+                blocks.push(
+                    <h2 key={`h1-${lineIdx}`} className="mt-4 mb-2 text-base sm:text-lg font-extrabold text-text break-words">
+                        {headingContent}
+                    </h2>
+                );
+            } else if (level === 2) {
+                blocks.push(
+                    <h3 key={`h2-${lineIdx}`} className="mt-4 mb-1.5 text-sm sm:text-base font-bold text-text border-b border-border pb-1 break-words">
+                        {headingContent}
+                    </h3>
+                );
+            } else if (level === 3) {
+                blocks.push(
+                    <h4 key={`h3-${lineIdx}`} className="mt-3 mb-1 text-sm font-bold text-text flex items-center gap-1.5 break-words">
+                        {headingContent}
+                    </h4>
+                );
+            } else {
+                blocks.push(
+                    <h5 key={`h${level}-${lineIdx}`} className="mt-2.5 mb-1 text-[13px] font-bold text-text break-words">
+                        {headingContent}
+                    </h5>
+                );
+            }
             return;
         }
 
-        // Heading 2
-        if (trimmed.startsWith('## ')) {
+        // Blockquote (> ...)
+        if (trimmed.startsWith('> ')) {
             blocks.push(
-                <h3 key={`h2-${lineIdx}`} className="mt-4 mb-1.5 text-sm sm:text-base font-bold text-text border-b border-border pb-1">
-                    {parseInlineMarkdownTokens(trimmed.slice(3), isUser)}
-                </h3>
-            );
-            return;
-        }
-
-        // Heading 1
-        if (trimmed.startsWith('# ')) {
-            blocks.push(
-                <h2 key={`h1-${lineIdx}`} className="mt-4 mb-2 text-base sm:text-lg font-extrabold text-text">
+                <blockquote key={`bq-${lineIdx}`} className="my-1.5 pl-3 border-l-2 border-primary/50 text-text-muted italic break-words">
                     {parseInlineMarkdownTokens(trimmed.slice(2), isUser)}
-                </h2>
+                </blockquote>
             );
             return;
         }
 
         // Normal paragraph line
         blocks.push(
-            <p key={`p-${lineIdx}`} className="my-1 leading-relaxed">
+            <p key={`p-${lineIdx}`} className="my-1 leading-relaxed break-words">
                 {parseInlineMarkdownTokens(trimmed, isUser)}
             </p>
         );
     });
 
+    if (inCodeBlock && codeBlockLines.length > 0) {
+        blocks.push(
+            <pre key="code-final" className="my-2 p-3 rounded-xl bg-surface border border-border overflow-x-auto text-[11px] font-mono text-text leading-relaxed">
+                <code>{codeBlockLines.join('\n')}</code>
+            </pre>
+        );
+    }
+    flushTable('final');
     flushList('final');
 
     return (
-        <div className="space-y-1">
-            <div>{blocks}</div>
+        <div className="space-y-1 min-w-0">
+            <div className="min-w-0">{blocks}</div>
+            {hasAttachedContext && (
+                <div className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-white/15 border border-white/25 px-2 py-0.5 text-[10px] font-medium text-white/90">
+                    Context data attached
+                </div>
+            )}
             {actionPayload && (
                 <div className="mt-3 pt-3 border-t border-border">
                     <div className="flex flex-col gap-2 p-3 rounded-xl bg-surface border border-border shadow-md text-text">
