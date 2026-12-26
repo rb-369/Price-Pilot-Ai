@@ -2,6 +2,7 @@ const axios = require('axios');
 const Integration = require('../models/Integration');
 const logger = require('../config/logger');
 const { normalizeShopDomain, connectShopify } = require('../controllers/integrationController');
+const { shouldUseMockMode } = require('../services/adapters/shopifyAdapter');
 
 jest.mock('axios');
 jest.mock('../models/Integration');
@@ -123,5 +124,36 @@ describe('connectShopify', () => {
         expect(res.json).toHaveBeenCalledWith({
             message: 'Invalid Shopify credentials or missing API access scopes.',
         });
+    });
+});
+
+describe('shouldUseMockMode', () => {
+    const originalEnv = process.env.SHOPIFY_MOCK;
+
+    afterEach(() => {
+        if (originalEnv === undefined) {
+            delete process.env.SHOPIFY_MOCK;
+        } else {
+            process.env.SHOPIFY_MOCK = originalEnv;
+        }
+    });
+
+    test('uses live mode when credentials exist and SHOPIFY_MOCK is unset', () => {
+        delete process.env.SHOPIFY_MOCK;
+        expect(shouldUseMockMode({ shopUrl: 'rudra-9zvh4hyv.myshopify.com', accessToken: 'shpat_live' })).toBe(false);
+    });
+
+    test('uses mock mode when credentials are missing and SHOPIFY_MOCK is unset', () => {
+        delete process.env.SHOPIFY_MOCK;
+        expect(shouldUseMockMode({ shopUrl: 'test.myshopify.com' })).toBe(true);
+        expect(shouldUseMockMode(null)).toBe(true);
+    });
+
+    test('respects explicit SHOPIFY_MOCK=true and SHOPIFY_MOCK=false', () => {
+        process.env.SHOPIFY_MOCK = 'true';
+        expect(shouldUseMockMode({ shopUrl: 'a.myshopify.com', accessToken: 'shpat_live' })).toBe(true);
+
+        process.env.SHOPIFY_MOCK = 'false';
+        expect(shouldUseMockMode({ shopUrl: 'a.myshopify.com' })).toBe(false);
     });
 });

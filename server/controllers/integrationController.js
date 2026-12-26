@@ -99,22 +99,27 @@ exports.syncShopifyProducts = async (req, res) => {
             return res.status(400).json({ message: 'Shopify integration not found or inactive.' });
         }
 
+        const shopDomain = normalizeShopDomain(integration.shopUrl);
+        if (!shopDomain) {
+            return res.status(400).json({ message: 'Shopify store URL is invalid.' });
+        }
+
         // Fetch products from Shopify
-        const shopifyRes = await axios.get(`https://${integration.shopUrl}/admin/api/2024-01/products.json`, {
+        const shopifyRes = await axios.get(`https://${shopDomain}/admin/api/2026-04/products.json`, {
             headers: { 'X-Shopify-Access-Token': integration.accessToken }
         });
 
-        const shopifyProducts = shopifyRes.data.products;
+        const shopifyProducts = shopifyRes.data.products || [];
         let importedCount = 0;
 
         for (const sp of shopifyProducts) {
-            const variant = sp.variants[0]; // Assuming first variant for simplicity
+            const variant = sp.variants?.[0]; // Assuming first variant for simplicity
             if (!variant) continue;
 
             const sku = variant.sku || `SHOPIFY-${sp.id}`;
             const price = parseFloat(variant.price) || 0;
             const cost = price * 0.7; // Dummy base cost estimation
-            
+
             // Upsert product
             await Product.findOneAndUpdate(
                 { userId: req.user._id, sku },
@@ -127,7 +132,7 @@ exports.syncShopifyProducts = async (req, res) => {
                     stockLevel: variant.inventory_quantity || 0,
                     source: 'shopify',
                     'externalIds.shopifyId': variant.id.toString(),
-                    'productLinks.shopify': `https://${integration.shopUrl}/products/${sp.handle}`
+                    'productLinks.shopify': `https://${shopDomain}/products/${sp.handle}`
                 },
                 { upsert: true, setDefaultsOnInsert: true }
             );
@@ -139,7 +144,13 @@ exports.syncShopifyProducts = async (req, res) => {
 
         res.json({ message: `Successfully synced ${importedCount} products from Shopify.` });
     } catch (error) {
-        res.status(500).json({ message: 'Failed to sync Shopify products', error: error.message });
+        const status = error.response?.status;
+        const detail = error.response?.data?.errors || error.message;
+        logger.error('[ShopifySync] Failed to sync products:', { status, detail });
+        res.status(500).json({
+            message: 'Failed to sync Shopify products',
+            error: status ? `Shopify API (${status}): ${typeof detail === 'string' ? detail : JSON.stringify(detail)}` : error.message,
+        });
     }
 };
 

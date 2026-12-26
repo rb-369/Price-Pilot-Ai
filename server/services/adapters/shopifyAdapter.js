@@ -20,8 +20,30 @@
 const axios = require('axios');
 const logger = require('../../config/logger');
 
-const MOCK_MODE = process.env.SHOPIFY_MOCK !== 'false';
 const API_VERSION = '2026-04';
+
+/**
+ * Determine whether to use mock mode for a given integration.
+ * Uses mock mode when SHOPIFY_MOCK=true or when credentials are missing.
+ */
+function shouldUseMockMode(integration) {
+    if (process.env.SHOPIFY_MOCK === 'true') return true;
+    if (process.env.SHOPIFY_MOCK === 'false') return false;
+    return !integration?.shopUrl || !integration?.accessToken;
+}
+
+/**
+ * Normalize a Shopify store URL to its bare domain (e.g. my-store.myshopify.com).
+ */
+function normalizeShopUrl(rawUrl) {
+    const trimmed = String(rawUrl || '').trim();
+    if (!trimmed) return '';
+    const adminMatch = trimmed.match(/^(?:https?:\/\/)?admin\.shopify\.com\/store\/([^/?#]+)/i);
+    if (adminMatch && adminMatch[1]) {
+        return `${adminMatch[1].toLowerCase()}.myshopify.com`;
+    }
+    return trimmed.replace(/^https?:\/\//i, '').split(/[/?#]/)[0].toLowerCase();
+}
 
 // ─── Mock Data ──────────────────────────────────────────────────────────────
 
@@ -94,15 +116,16 @@ function normalizeOrders(shopifyOrders) {
  * @returns {Object[]} Array of normalized orders
  */
 async function fetchNewOrders(integration, sinceDate) {
-    if (MOCK_MODE) {
+    if (shouldUseMockMode(integration)) {
         logger.info('[ShopifyAdapter] MOCK MODE — generating synthetic orders');
         const mockOrders = generateMockOrders(sinceDate);
         return normalizeOrders(mockOrders);
     }
 
     try {
+        const shopDomain = normalizeShopUrl(integration.shopUrl);
         const since = sinceDate ? new Date(sinceDate).toISOString() : new Date(Date.now() - 5 * 60 * 1000).toISOString();
-        const url = `https://${integration.shopUrl}/admin/api/${API_VERSION}/orders.json`;
+        const url = `https://${shopDomain}/admin/api/${API_VERSION}/orders.json`;
 
         const response = await axios.get(url, {
             headers: { 'X-Shopify-Access-Token': integration.accessToken },
@@ -115,7 +138,10 @@ async function fetchNewOrders(integration, sinceDate) {
 
         return normalizeOrders(response.data.orders || []);
     } catch (error) {
-        logger.error('[ShopifyAdapter] fetchNewOrders failed:', error.message);
+        logger.error('[ShopifyAdapter] fetchNewOrders failed:', {
+            status: error.response?.status,
+            detail: error.response?.data?.errors || error.message,
+        });
         throw error;
     }
 }
@@ -128,12 +154,13 @@ async function fetchNewOrders(integration, sinceDate) {
  * @returns {boolean} success
  */
 async function pushStockLevel(integration, product, quantity) {
-    if (MOCK_MODE) {
+    if (shouldUseMockMode(integration)) {
         logger.info(`[ShopifyAdapter] MOCK MODE — would push stock ${quantity} for ${product.name}`);
         return true;
     }
 
     try {
+        const shopDomain = normalizeShopUrl(integration.shopUrl);
         const variantId = product.externalIds?.shopifyId;
         if (!variantId) {
             logger.warn(`[ShopifyAdapter] No shopifyId for product ${product.sku}, skipping stock push`);
@@ -141,7 +168,7 @@ async function pushStockLevel(integration, product, quantity) {
         }
 
         // First, get the inventory_item_id from the variant
-        const variantUrl = `https://${integration.shopUrl}/admin/api/${API_VERSION}/variants/${variantId}.json`;
+        const variantUrl = `https://${shopDomain}/admin/api/${API_VERSION}/variants/${variantId}.json`;
         const variantRes = await axios.get(variantUrl, {
             headers: { 'X-Shopify-Access-Token': integration.accessToken },
         });
@@ -153,7 +180,7 @@ async function pushStockLevel(integration, product, quantity) {
         }
 
         // Get locations
-        const locationsUrl = `https://${integration.shopUrl}/admin/api/${API_VERSION}/locations.json`;
+        const locationsUrl = `https://${shopDomain}/admin/api/${API_VERSION}/locations.json`;
         const locationsRes = await axios.get(locationsUrl, {
             headers: { 'X-Shopify-Access-Token': integration.accessToken },
         });
@@ -164,7 +191,7 @@ async function pushStockLevel(integration, product, quantity) {
         }
 
         // Set inventory level
-        const setUrl = `https://${integration.shopUrl}/admin/api/${API_VERSION}/inventory_levels/set.json`;
+        const setUrl = `https://${shopDomain}/admin/api/${API_VERSION}/inventory_levels/set.json`;
         await axios.post(setUrl, {
             inventory_item_id: inventoryItemId,
             location_id: locationId,
@@ -176,7 +203,10 @@ async function pushStockLevel(integration, product, quantity) {
         logger.info(`[ShopifyAdapter] Stock pushed: ${product.sku} → ${quantity}`);
         return true;
     } catch (error) {
-        logger.error(`[ShopifyAdapter] pushStockLevel failed for ${product.sku}:`, error.message);
+        logger.error(`[ShopifyAdapter] pushStockLevel failed for ${product.sku}:`, {
+            status: error.response?.status,
+            detail: error.response?.data?.errors || error.message,
+        });
         return false;
     }
 }
@@ -187,19 +217,22 @@ async function pushStockLevel(integration, product, quantity) {
  * @returns {{ success: boolean, message: string }}
  */
 async function testConnection(integration) {
-    if (MOCK_MODE) {
+    if (shouldUseMockMode(integration)) {
         return { success: true, message: 'Mock Shopify connection is active' };
     }
 
     try {
-        const url = `https://${integration.shopUrl}/admin/api/${API_VERSION}/shop.json`;
+        const shopDomain = normalizeShopUrl(integration.shopUrl);
+        const url = `https://${shopDomain}/admin/api/${API_VERSION}/shop.json`;
         const response = await axios.get(url, {
             headers: { 'X-Shopify-Access-Token': integration.accessToken },
         });
         return { success: true, message: `Connected to ${response.data.shop.name}` };
     } catch (error) {
-        return { success: false, message: `Shopify connection failed: ${error.message}` };
+        const status = error.response?.status;
+        const detail = error.response?.data?.errors || error.message;
+        return { success: false, message: `Shopify connection failed${status ? ` (${status})` : ''}: ${detail}` };
     }
 }
 
-module.exports = { fetchNewOrders, pushStockLevel, testConnection };
+module.exports = { fetchNewOrders, pushStockLevel, testConnection, shouldUseMockMode };
