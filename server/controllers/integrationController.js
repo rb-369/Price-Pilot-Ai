@@ -1,6 +1,28 @@
 const Integration = require('../models/Integration');
 const Product = require('../models/Product');
 const axios = require('axios');
+const logger = require('../config/logger');
+
+/**
+ * Normalize a Shopify store URL to its bare domain (e.g. my-store.myshopify.com).
+ * Converts Shopify Admin dashboard URLs (admin.shopify.com/store/<handle>) automatically.
+ */
+function normalizeShopDomain(rawUrl) {
+    const trimmed = String(rawUrl || '').trim();
+    if (!trimmed) return '';
+
+    const adminMatch = trimmed.match(/^(?:https?:\/\/)?admin\.shopify\.com\/store\/([^/?#]+)/i);
+    if (adminMatch && adminMatch[1]) {
+        return `${adminMatch[1].toLowerCase()}.myshopify.com`;
+    }
+
+    return trimmed
+        .replace(/^https?:\/\//i, '')
+        .split(/[/?#]/)[0]
+        .toLowerCase();
+}
+
+exports.normalizeShopDomain = normalizeShopDomain;
 
 exports.getIntegrations = async (req, res) => {
     try {
@@ -14,23 +36,43 @@ exports.getIntegrations = async (req, res) => {
 exports.connectShopify = async (req, res) => {
     try {
         const { shopUrl, accessToken } = req.body;
-        if (!shopUrl || !accessToken) {
+        const cleanShopUrl = normalizeShopDomain(shopUrl);
+        const cleanToken = typeof accessToken === 'string' ? accessToken.trim() : '';
+
+        if (!cleanShopUrl || !cleanToken) {
             return res.status(400).json({ message: 'Shop URL and Access Token are required.' });
         }
 
         // Verify the token by fetching shop info
-        const cleanShopUrl = shopUrl.replace(/^https?:\/\//, '').replace(/\/$/, '');
         try {
             await axios.get(`https://${cleanShopUrl}/admin/api/2024-01/shop.json`, {
-                headers: { 'X-Shopify-Access-Token': accessToken }
+                headers: { 'X-Shopify-Access-Token': cleanToken }
             });
         } catch (shopifyErr) {
+            const status = shopifyErr.response?.status;
+            const detail = shopifyErr.response?.data?.errors || shopifyErr.message;
+            logger.error('[ShopifyConnect] Failed to verify store credentials:', {
+                shopUrl: cleanShopUrl,
+                status,
+                detail,
+            });
+
+            if (status === 404 || !status) {
+                return res.status(400).json({
+                    message: `Could not reach Shopify store "${cleanShopUrl}". Please use your *.myshopify.com domain.`,
+                });
+            }
+            if (status === 401 || status === 403) {
+                return res.status(401).json({
+                    message: 'Invalid Shopify credentials or missing API access scopes.',
+                });
+            }
             return res.status(401).json({ message: 'Invalid Shopify credentials. Failed to connect.' });
         }
 
         const integration = await Integration.findOneAndUpdate(
             { userId: req.user._id, platform: 'shopify' },
-            { shopUrl: cleanShopUrl, accessToken, status: 'active' },
+            { shopUrl: cleanShopUrl, accessToken: cleanToken, status: 'active' },
             { new: true, upsert: true }
         );
 
