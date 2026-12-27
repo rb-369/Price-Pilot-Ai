@@ -57,6 +57,30 @@ describe('Product Endpoints', () => {
         expect(res.body.data.length).toEqual(1);
     });
 
+    it('should return all 25 products when requested with limit=100', async () => {
+        const docs = Array.from({ length: 25 }, (_, i) => ({
+            name: `Shopify Product ${i + 1}`,
+            sku: `SHOPIFY-${1000 + i}`,
+            category: 'General',
+            currentPrice: 100 + i,
+            baseCost: 70 + i,
+            userId: '5f9f1b9b9b9b9b9b9b9b9b9b'
+        }));
+        await Product.insertMany(docs);
+
+        const defaultRes = await request(app).get('/api/products');
+        expect(defaultRes.statusCode).toEqual(200);
+        expect(defaultRes.body.data.length).toEqual(20);
+        expect(defaultRes.body.total).toEqual(25);
+        expect(defaultRes.body.totalPages).toEqual(2);
+
+        const fullRes = await request(app).get('/api/products?page=1&limit=100');
+        expect(fullRes.statusCode).toEqual(200);
+        expect(fullRes.body.data.length).toEqual(25);
+        expect(fullRes.body.total).toEqual(25);
+        expect(fullRes.body.totalPages).toEqual(1);
+    });
+
     it('should return 400 if URL is missing in extract-url', async () => {
         const res = await request(app)
             .post('/api/products/extract-url')

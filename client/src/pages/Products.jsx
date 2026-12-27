@@ -41,8 +41,13 @@ const DEFAULT_FORM_STATE = {
     productLinks: { amazon: '', flipkart: '', meesho: '', shopify: '' }
 };
 
+const PRODUCTS_PAGE_LIMIT = 100;
+
 export default function Products() {
     const [products, setProducts] = useState([]);
+    const [page, setPage] = useState(1);
+    const [total, setTotal] = useState(0);
+    const [totalPages, setTotalPages] = useState(1);
     const [showForm, setShowForm] = useState(false);
     const [form, setForm] = useState(DEFAULT_FORM_STATE);
     const [customCategory, setCustomCategory] = useState('');
@@ -67,11 +72,19 @@ export default function Products() {
     const [overrideMismatch, setOverrideMismatch] = useState(false);
     const [verifyingPrice, setVerifyingPrice] = useState(false);
 
-    const fetchProducts = () => {
+    const fetchProducts = (targetPage) => {
+        const nextPage = typeof targetPage === 'number' ? targetPage : page;
         setLoading(true);
         setError(false);
-        getProducts()
-            .then(r => setProducts(r.data.data || r.data))
+        getProducts(nextPage, PRODUCTS_PAGE_LIMIT)
+            .then(r => {
+                const payload = r.data;
+                const list = payload?.data || payload;
+                const safeList = Array.isArray(list) ? list : [];
+                setProducts(safeList);
+                setTotal(typeof payload?.total === 'number' ? payload.total : safeList.length);
+                setTotalPages(typeof payload?.totalPages === 'number' ? payload.totalPages : 1);
+            })
             .catch(() => setError(true))
             .finally(() => setLoading(false));
     };
@@ -205,7 +218,7 @@ export default function Products() {
         }
     };
 
-    useEffect(() => { fetchProducts(); }, []);
+    useEffect(() => { fetchProducts(page); }, [page]);
 
     const openAddForm = () => {
         setForm(DEFAULT_FORM_STATE);
@@ -358,7 +371,7 @@ export default function Products() {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 animate-slide-up mb-8">
                 <div>
                     <h1 className="text-3xl font-semibold tracking-tight text-text">Inventory</h1>
-                    <p className="text-text-muted mt-1.5 text-sm">{products.length} products in catalog</p>
+                    <p className="text-text-muted mt-1.5 text-sm">{total} products in catalog</p>
                 </div>
                 <div className="flex items-center gap-3">
                     <button onClick={() => setShowBulkModal(true)} className="btn-secondary flex items-center gap-2 active:scale-[0.98] transition-transform shadow-sm">
@@ -862,6 +875,34 @@ export default function Products() {
                             </tbody>
                         </table>
                     </div>
+                    {totalPages > 1 && (
+                        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-6 py-4 border-t border-border/40">
+                            <span className="text-xs text-text-muted">
+                                Showing {(page - 1) * PRODUCTS_PAGE_LIMIT + 1}–{Math.min(page * PRODUCTS_PAGE_LIMIT, total)} of {total} products
+                            </span>
+                            <div className="flex items-center gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setPage(prev => Math.max(1, prev - 1))}
+                                    disabled={page <= 1}
+                                    className="btn-secondary px-3 py-1.5 text-xs disabled:opacity-50 disabled:cursor-not-allowed"
+                                >
+                                    Previous
+                                </button>
+                                <span className="text-xs text-text-muted font-medium px-2">
+                                    Page {page} of {totalPages}
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => setPage(prev => Math.min(totalPages, prev + 1))}
+                                    disabled={page >= totalPages}
+                                    className="btn-secondary px-3 py-1.5 text-xs disabled:opacity-50 disabled:cursor-not-allowed"
+                                >
+                                    Next
+                                </button>
+                            </div>
+                        </div>
+                    )}
                 </div>
             )}
 
